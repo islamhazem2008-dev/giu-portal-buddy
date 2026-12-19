@@ -1,2 +1,4 @@
 dump/
 __pycache__/
+state/
+site/data.json

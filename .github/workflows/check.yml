@@ -2,16 +2,13 @@ name: Check GIU portal
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # every 30 minutes (GitHub may run it a bit late)
+    - cron: "*/15 * * * *"   # every 15 minutes (GitHub may run it a bit late)
   workflow_dispatch:
-    inputs:
-      dump:
-        description: "Also save the raw pages (for improving the checker)"
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: giu-check
@@ -21,6 +18,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,21 +28,21 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Read the portal
+      # What was seen last time (kept in GitHub's private cache, not in the repo)
+      - uses: actions/cache@v4
+        with:
+          path: state
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+      - name: Read the portal and build the site
         env:
           GIU_USERNAME: ${{ secrets.GIU_USERNAME }}
           GIU_PASSWORD: ${{ secrets.GIU_PASSWORD }}
+          PAGE_KEY: ${{ secrets.PAGE_KEY }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-        run: python checker.py ${{ inputs.dump && '--dump' || '' }}
-      - name: Remember what was seen
-        run: |
-          git config user.name "giu-checker"
-          git config user.email "giu-checker@users.noreply.github.com"
-          git add state
-          git diff --cached --quiet || (git commit -m "Update portal state [skip ci]" && git push)
-      - if: ${{ inputs.dump }}
-        uses: actions/upload-artifact@v4
+        run: python checker.py
+      - uses: actions/upload-pages-artifact@v3
         with:
-          name: pages
-          path: dump/
-          retention-days: 2
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Next">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<title>What's next</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#000;--card:#1c1c1f;--ink:#f5f5f7;--dim:#a1a1aa;--red:#dd0000;--gold:#ffce00}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,system-ui,sans-serif;padding:0 0 32px}
+header{padding:22px 20px 14px;border-bottom:4px solid var(--red);box-shadow:0 4px 0 var(--gold)}
+h1{margin:0;font-size:32px;font-weight:900;line-height:1.05}
+header p{margin:4px 0 0;color:var(--dim)}
+main{max-width:560px;margin:0 auto;padding:0 16px}
+.hero{margin:24px 0;background:var(--gold);color:#000;border-radius:22px;padding:22px}
+.hero .k{font-weight:700;font-size:15px}
+.hero .t{font-size:34px;font-weight:900;line-height:1.05;margin:6px 0 10px}
+.hero .m{font-size:17px;font-weight:700}
+.hero .c{margin-top:12px;font-size:15px;background:#000;color:var(--gold);display:inline-block;padding:6px 12px;border-radius:99px;font-weight:700}
+h2{font-size:20px;margin:28px 4px 10px}
+.list{background:var(--card);border-radius:20px;overflow:hidden}
+.row{display:grid;grid-template-columns:64px 1fr auto;gap:12px;padding:14px 16px;border-top:1px solid #2a2b30;align-items:center}
+.row:first-child{border-top:0}
+.row b{display:block}.row small{color:var(--dim);font-size:14px}
+.tag{font-size:13px;font-weight:700;background:#000;padding:4px 10px;border-radius:99px}
+.tag.ex{background:var(--red);color:#fff}
+.past{opacity:.4}
+.note{color:var(--dim);font-size:13px;margin:16px 4px}
+</style>
+<style>
+form{margin:24px 0;display:grid;gap:12px}
+input,button{font:inherit;font-size:16px;padding:14px 16px;border-radius:14px;border:1px solid #2a2b30;background:var(--card);color:var(--ink)}
+button{background:var(--gold);color:#000;font-weight:700;border:0}
+.warn{background:var(--red);color:#fff;border-radius:16px;padding:14px 16px;margin-top:16px;font-weight:700}
+body{padding-top:env(safe-area-inset-top)}
+</style>
+</head>
+<body>
+<header><h1>What's next</h1><p id="today"></p></header>
+<main>
+  <form id="lock" hidden>
+    <p>Enter your passphrase to unlock your schedule. It is remembered on this phone.</p>
+    <input id="pass" type="password" autocomplete="current-password" placeholder="Passphrase">
+    <button>Unlock</button>
+    <p id="err" class="note"></p>
+  </form>
+  <div id="app" hidden>
+    <div id="warn"></div>
+    <section class="hero" id="hero"></section>
+    <h2 id="dayTitle">Today</h2>
+    <div class="list" id="day"></div>
+    <h2>Upcoming exams</h2>
+    <div class="list" id="exams"></div>
+    <h2>Midterm results</h2>
+    <div class="list" id="mid"></div>
+    <p class="note" id="upd"></p>
+  </div>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const DAYS=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const at=(date,hm)=>{const[h,m]=hm.split(":");const x=new Date(date);x.setHours(+h,+m,0,0);return x};
+const exDate=s=>{const[y,m,d]=s.split("-");return new Date(+y,m-1,+d)};
+const until=ms=>{const m=Math.round(ms/6e4);if(m<60)return "in "+m+" min";const h=Math.round(m/60);if(h<36)return "in "+h+" h";return "in "+Math.round(h/24)+" days"};
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+let D=null;
+
+async function decrypt(enc,pass){
+  const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(pass),"PBKDF2",false,["deriveKey"]);
+  const key=await crypto.subtle.deriveKey({name:"PBKDF2",salt:b64(enc.salt),iterations:200000,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["decrypt"]);
+  const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(enc.iv)},key,b64(enc.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+async function load(pass){
+  const r=await fetch("data.json?"+Date.now(),{cache:"no-store"});
+  if(!r.ok)throw new Error("Couldn't load data ("+r.status+")");
+  D=await decrypt(await r.json(),pass);
+  try{localStorage.setItem("giu-pass",pass)}catch(e){}
+  $("lock").hidden=true;$("app").hidden=false;draw();
+}
+
+function draw(){
+  if(!D)return;
+  const now=new Date(),C=D.classes,E=D.exams;
+  $("today").textContent=now.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"});
+  $("warn").innerHTML=D.warnings.length?`<div class="warn">⚠️ ${D.warnings.map(esc).join("<br>")}</div>`:"";
+  const items=[];
+  for(let i=0;i<14;i++){const d=new Date(now);d.setDate(now.getDate()+i);d.setHours(0,0,0,0);
+    C.filter(c=>c.day===d.getDay()).forEach(c=>items.push({start:at(d,c.s),end:at(d,c.e),n:c.n,where:c.r,meta:c.s+"–"+c.e+" · "+c.g,k:c.k}))}
+  E.forEach(x=>{const d=exDate(x.d);items.push({start:at(d,x.t),end:at(d,x.te),n:x.n,where:x.r,meta:x.t+"–"+x.te+" · "+x.x,k:"Exam"})});
+  items.sort((a,b)=>a.start-b.start);
+  const next=items.find(i=>i.end>now);
+  if(next){const live=next.start<=now;
+    const day=next.start.toDateString()===now.toDateString()?"Today":next.start.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"short"});
+    $("hero").innerHTML=`<div class="k">${live?"Happening now":"Next up"} · ${esc(next.k)}</div><div class="t">${esc(next.n)}</div><div class="m">📍 ${esc(next.where)}</div><div class="m">${esc(day)} · ${esc(next.meta)}</div><div class="c">${live?"ends "+until(next.end-now):until(next.start-now)}</div>`;
+  } else $("hero").innerHTML=`<div class="t">Nothing coming up</div>`;
+  let show=now,list=C.filter(c=>c.day===now.getDay()&&at(now,c.e)>now);
+  if(!list.length){for(let i=1;i<8;i++){const d=new Date(now);d.setDate(now.getDate()+i);list=C.filter(c=>c.day===d.getDay());if(list.length){show=d;break}}}
+  $("dayTitle").textContent=show===now?"Today":(show.getDay()===(now.getDay()+1)%7?"Tomorrow":DAYS[show.getDay()]);
+  $("day").innerHTML=list.map(c=>`<div class="row"><div><b>${esc(c.s)}</b><small>${esc(c.e)}</small></div><div><b>${esc(c.n)}</b><small>📍 ${esc(c.r)} · ${esc(c.g)}</small></div><span class="tag">${esc(c.k)}</span></div>`).join("")||`<div class="row"><div></div><div>No classes</div></div>`;
+  const up=E.filter(x=>at(exDate(x.d),x.te)>now);
+  $("exams").innerHTML=up.map(x=>{const d=exDate(x.d);return `<div class="row"><div><b>${d.getDate()}</b><small>${d.toLocaleDateString("en-GB",{month:"short"})}</small></div><div><b>${esc(x.n)}</b><small>${esc(x.t)}–${esc(x.te)} · ${esc(x.r)}</small></div><span class="tag ex">${until(at(d,x.t)-now)}</span></div>`}).join("")||`<div class="row"><div></div><div>No exams coming up</div></div>`;
+  $("mid").innerHTML=D.midterms.map(([n,v])=>`<div class="row"><div><b>${Math.round(v)}%</b></div><div><b>${esc(n)}</b><div style="height:6px;background:#2a2b30;border-radius:3px;margin-top:6px"><div style="height:6px;width:${Math.min(100,v)}%;background:var(--gold);border-radius:3px"></div></div></div><span></span></div>`).join("")||`<div class="row"><div></div><div>None yet</div></div>`;
+  $("upd").textContent="Synced from the portal "+new Date(D.updated).toLocaleString("en-GB",{weekday:"short",hour:"2-digit",minute:"2-digit"});
+}
+
+$("lock").addEventListener("submit",e=>{e.preventDefault();load($("pass").value).catch(()=>{$("err").textContent="Wrong passphrase, try again."})});
+let saved=null;try{saved=localStorage.getItem("giu-pass")}catch(e){}
+if(saved)load(saved).catch(()=>{$("lock").hidden=false});else $("lock").hidden=false;
+setInterval(draw,60000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&saved!==null){let p;try{p=localStorage.getItem("giu-pass")}catch(e){}if(p)load(p).catch(()=>{})}});
+}
+</script>
+</body>
+</html>

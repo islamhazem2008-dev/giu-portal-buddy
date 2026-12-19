@@ -99,7 +99,9 @@ def kind(name):
 
 
 def notify(title, body, priority="default", tags=""):
-    topic = env("NTFY_TOPIC")
+    topic = env("NTFY_TOPIC", required=False)
+    if not topic:
+        return  # notifications are optional
     server = os.environ.get("NTFY_SERVER", "").strip() or "https://ntfy.sh"
     headers = {"Title": title.encode("utf-8"), "Priority": priority}
     if tags:
@@ -147,6 +149,11 @@ def main():
     except requests.RequestException as e:
         # Portal down or slow: try again next run, no notification spam.
         sys.exit(f"Portal not reachable this time: {type(e).__name__}")
+
+    page_key = env("PAGE_KEY", required=False)
+    if page_key:
+        import build_site
+        build_site.build(pages, page_key)
 
     STATE_DIR.mkdir(exist_ok=True)
     first_run = not any(STATE_DIR.glob("*.json"))
